@@ -8,7 +8,7 @@ Monarch MCP is down, with a supply-chain posture suited to live financial data.
 
 ```sh
 go build -o monarch .     # build
-make check                # gofmt + vet + build + test + govulncheck (MANDATORY when go.mod/go.sum change)
+make check                # gofmt + vet + build + test + govulncheck (run before every commit and when go.mod/go.sum change)
 ./monarch help            # usage
 ./monarch mcp             # stdio MCP server (read-only by default)
 ```
@@ -45,8 +45,9 @@ transport only — its 2026 HIGH advisories were all HTTP-transport bugs).
 - Root `package main` — CLI: `main.go` dispatch, `client.go` store resolution,
   `login.go`, `commands.go` (thin wrappers), `render.go` (pure renderers,
   golden-tested), `output.go`.
-- `mcp.go`, `mcp_tools.go`, `redact.go` — MCP server: 9 read tools;
-  `update_transaction` registered only when `--allow-writes` AND
+- `mcp.go`, `mcp_tools.go`, `redact.go` — MCP server; `buildMCPServer` holds the
+  tool list. Read tools and `monarch_login` are always registered; every write
+  tool is registered only when `--allow-writes` AND
   `MONARCH_MCP_ALLOW_WRITES=1` (mismatch = startup error). Middleware: rate
   limit 30/min burst 10, 3-way concurrency cap, 30s timeout, redaction.
 
@@ -84,18 +85,10 @@ transport only — its 2026 HIGH advisories were all HTTP-transport bugs).
   procedure in UPSTREAM.md); JWT-shaped login tokens are rejected (that's
   the 1-hour features token); `Client.Ping` (GetIdentity) backs the live
   `whoami` check and the `check_session` MCP tool; redirects are refused.
-- Operation catalog beyond the original 8: `GetTransactionDetails` (drawer
-  incl. splits), `Web_GetHoldings`, `GetAggregateSnapshots` (daily),
-  `Web_GetCashFlowSummary`, `GetTransactionRules` (criteria kept as raw
-  JSON — shape unpinned), `Common_SavingsGoals`, `GetInstitutions`,
-  `GetIdentity`; mutations `Web_TransactionDrawerUpdateTransaction`
-  (extended field set), `Web_SetTransactionTags`,
-  `Common_CreateTransactionTag`, `Common_SplitTransactionMutation`,
-  `Common_CreateTransactionMutation`, `Common_UpdateBudgetItem`,
-  `Common_UpdateMerchant`, `Web_CreateCategory`/`Web_UpdateCategory`/
-  `Web_DeleteCategory`, `Common_Create/UpdateTransactionRuleMutationV2`,
-  `Common_DeleteTransactionRule`. The `needsReview` filter key is
-  live-verified (2026-08-09).
+- The operation catalog is the code: each GraphQL document is a const in its
+  domain file, mutations in `writes.go`. `GetTransactionRules` criteria are
+  kept as raw JSON because their shape is unpinned; the `needsReview` filter key
+  is live-verified (2026-08-09).
 - Mutation quirks pinned by tests: budget-set key is `applyToFuture` (never
   applyToFutureMonths) and its payload has NO errors field (missing
   budgetItem = failure); category create's group key is `group`; category/
@@ -120,11 +113,11 @@ transport only — its 2026 HIGH advisories were all HTTP-transport bugs).
 - Secret prompts refuse non-TTY stdin unless `--password-stdin`.
 - Session file: 0600, atomic rename, symlink-refusing, group/world-writable
   parents refused.
-- Mutations: only in `writes.go`/`update_transaction`, only behind the
+- Mutations: only in `writes.go` and the MCP write tools, only behind the
   dual-key gate, never retried. Adding a new write requires the owner
   explicitly asking.
 - Zero telemetry. `go mod graph | grep -Ei 'sentry|analytics'` must stay
-  empty. Run `make check` whenever dependencies change.
+  empty. Run `make check` before every commit and whenever dependencies change.
 
 ## Testing
 
@@ -133,34 +126,30 @@ transport only — its 2026 HIGH advisories were all HTTP-transport bugs).
   (asserts token absent from argv), session-store permission tests.
 - Root: golden-file render tests (`go test . -update` to regenerate),
   MCP in-memory transport tests (inventory gating, redaction, rate limit).
-- Live smoke (needs a real session): all 8 read commands ± `--json`, login
-  via TOTP-env and interactive MFA, `security find-generic-password -s
-  monarch-cli` shows the item after login, logout removes it; MCP read
-  sequence + gated write test (update one transaction's notes, revert).
+- Live smoke (needs a real session): every read command (± `--json` where it
+  has the flag), login via TOTP-env and interactive MFA, `security
+  find-generic-password -s monarch-cli` shows the item after login, logout
+  removes it; MCP read sequence + gated write test (update one transaction's
+  notes, revert).
 
 ## Backlog (ranked remainder of the 2026-08 upstream comparison; pick up on request)
 
 Read-only:
 - Name→ID resolution for --account/--category (read-side only; the official
   MCP deliberately refuses name matching on writes)
-- MCP elicitation-based login (Go SDK elicitation; removes the
-  "run `monarch login` in a terminal" dead end for GUI hosts)
 - wide-search fallback (opt-in bounded local scan when server `search`
   misses notes/original-statement; robcerda tools/transactions.py)
 - Month-over-month diff / burn-rate analysis (local computation only)
 - Category groups (`ManageGetCategoryGroups`), subscription details
   (`GetSubscriptionDetails`), account detail (`AccountDetails_getAccount`),
   per-account balance history (`GetAccountHistory`), recent balances
-  (`GetAccountRecentBalances`), credit score (`GetCreditScoreSnapshots`)
-- Scheduled routine wrapping scripts/upstream-check.sh (summarize-only)
+  (`GetAccountRecentBalances`)
+- Claude routine that summarizes the monthly drift report (the check itself
+  already runs in `.github/workflows/upstream-drift.yml`)
+- `refresh_status` ignores `credential.updateRequired`, so a caller can keep
+  polling an account whose institution link is broken
 
 Writes (each needs explicit owner approval; dry-run/confirm pattern first):
-- Delete transaction: `Common_DeleteTransactionMutation` (input
-  `{transactionId}`; deleted+errors response)
-- Account refresh: `Common_ForceRefreshAccountsMutation` (input
-  `{accountIds}`) + poll `ForceRefreshAccountsQuery` (hasSyncInProgress) —
-  hits third-party institutions, deserves its own gate; watch for
-  credential.updateRequired to avoid polling forever
 - Manual accounts CRUD: `Web_CreateManualAccount` (type/subtype/
   includeInNetWorth/name/displayBalance), `Common_UpdateAccount` (⚠️
   hideFromList vs hideFromSummaryList input key unresolved — probe live),

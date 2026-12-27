@@ -144,7 +144,7 @@ and timed out at 30s; logs go to stderr and never contain the token.
 ## Development
 
 ```sh
-make check     # gofmt + vet + build + tests + govulncheck — required when deps change
+make check     # gofmt + vet + build + tests + govulncheck — run before every commit and when deps change
 go test . -update   # regenerate golden files after intentional output changes
 ```
 

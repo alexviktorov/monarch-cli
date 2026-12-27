@@ -24,7 +24,7 @@ const appVersion = "1.0.0"
 func cmdMCP(args []string) {
 	fs := flag.NewFlagSet("mcp", flag.ExitOnError)
 	allowWrites := fs.Bool("allow-writes", false,
-		"register the update_transaction write tool (also requires MONARCH_MCP_ALLOW_WRITES=1)")
+		"register all write tools, including deletes (also requires MONARCH_MCP_ALLOW_WRITES=1)")
 	fs.Parse(args)
 
 	writesEnv := os.Getenv("MONARCH_MCP_ALLOW_WRITES") == "1"
@@ -51,7 +51,7 @@ func cmdMCP(args []string) {
 
 	server := buildMCPServer(&liveAPI{c: client}, &liveAuth{c: client}, writes, logger, newToolLimits())
 	if writes {
-		logger.Warn("WRITE TOOLS ENABLED", "tools", "update_transaction")
+		logger.Warn("WRITE TOOLS ENABLED", "tools", "all write tools, including deletes")
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
